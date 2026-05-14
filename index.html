@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Flyman — 팔을 펴고 협곡을 날아라</title>
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 100%; height: 100%; overflow: hidden; background: #000; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
+      #game { position: fixed; inset: 0; }
+      #bird-canvas {
+        position: fixed; top: 50%; left: 50%;
+        transform: translate(-50%, -50%);
+        width: 420px; height: 420px;
+        pointer-events: none; z-index: 6;
+        background: transparent;
+      }
+      #webcam-pip {
+        position: fixed; left: 16px; bottom: 16px;
+        width: 200px; height: 150px;
+        border-radius: 12px; overflow: hidden;
+        border: 2px solid rgba(255,255,255,0.3);
+        background: #111; z-index: 10;
+        box-shadow: 0 8px 32px rgba(0,0,0,0.4);
+      }
+      #crosshair {
+        position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+        z-index: 9; pointer-events: none;
+        width: 80px; height: 80px;
+      }
+      #crosshair::before, #crosshair::after {
+        content: ''; position: absolute; background: rgba(255, 0, 200, 0.6);
+        box-shadow: 0 0 8px rgba(255, 0, 200, 0.8);
+      }
+      #crosshair::before { left: 50%; top: 0; bottom: 0; width: 2px; transform: translateX(-50%); }
+      #crosshair::after  { top: 50%; left: 0; right: 0; height: 2px; transform: translateY(-50%); }
+      #webcam-pip video, #webcam-pip canvas {
+        position: absolute; inset: 0; width: 100%; height: 100%;
+        object-fit: cover; transform: scaleX(-1);
+      }
+      #hud {
+        position: fixed; top: 16px; left: 16px; z-index: 10;
+        color: #fff; text-shadow: 0 2px 8px rgba(0,0,0,0.8);
+        font-size: 14px; line-height: 1.6;
+      }
+      #hud .score { font-size: 32px; font-weight: 700; }
+      #hud .label { font-size: 11px; opacity: 0.7; text-transform: uppercase; letter-spacing: 1px; }
+      #hud .row { display: flex; gap: 24px; margin-top: 6px; }
+      #hud .row > div .label { margin-bottom: 2px; }
+      #boost-container {
+        position: fixed; top: 18px; left: 50%; transform: translateX(-50%);
+        z-index: 10; color: #fff; text-align: center;
+        text-shadow: 0 2px 8px rgba(0,0,0,0.8);
+        transition: opacity 0.3s;
+      }
+      #boost-container .label { font-size: 11px; opacity: 0.8; text-transform: uppercase; letter-spacing: 2px; margin-bottom: 6px; }
+      #boost-bar {
+        width: 260px; height: 10px;
+        background: rgba(255,255,255,0.12);
+        border-radius: 5px; overflow: hidden;
+        border: 1px solid rgba(255,255,255,0.2);
+        box-shadow: 0 2px 12px rgba(0,0,0,0.5);
+      }
+      #boost-fill {
+        height: 100%; width: 0%;
+        background: linear-gradient(90deg, #ffaa44, #ff5577 60%, #66ddff);
+        transition: width 0.08s linear;
+        box-shadow: 0 0 12px rgba(255,180,80,0.7);
+      }
+      #boost-container.boosting #boost-fill {
+        background: linear-gradient(90deg, #66ddff, #ffffff, #66ddff);
+        animation: pulse 0.4s linear infinite;
+        box-shadow: 0 0 24px rgba(120,220,255,0.95);
+      }
+      #boost-container.boosting .label { color: #aef0ff; letter-spacing: 4px; }
+      @keyframes pulse {
+        0%, 100% { filter: brightness(1); }
+        50% { filter: brightness(1.4); }
+      }
+      #boost-container.hidden { display: none; }
+      #wings-hint {
+        position: fixed; top: 22%; left: 50%; transform: translate(-50%, -50%);
+        z-index: 8; color: #fff; font-size: 24px; font-weight: 700;
+        text-shadow: 0 2px 16px rgba(0,0,0,0.9);
+        background: rgba(0,0,0,0.4); padding: 10px 22px; border-radius: 12px;
+        border: 1px solid rgba(255,255,255,0.2);
+        animation: hintPulse 1s ease-in-out infinite;
+        pointer-events: none;
+      }
+      #wings-hint.hidden { display: none; }
+      #debug {
+        position: fixed; top: 16px; right: 16px; z-index: 11;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px; color: #aef0ff;
+        background: rgba(0,0,0,0.55); padding: 8px 12px; border-radius: 8px;
+        border: 1px solid rgba(170,240,255,0.25);
+        line-height: 1.5; pointer-events: none;
+      }
+      @keyframes hintPulse {
+        0%, 100% { transform: translate(-50%, -50%) scale(1); opacity: 0.9; }
+        50%      { transform: translate(-50%, -50%) scale(1.05); opacity: 1; }
+      }
+      #flash {
+        position: fixed; inset: 0; z-index: 5;
+        pointer-events: none;
+        background: radial-gradient(circle at center, rgba(170,230,255,0) 50%, rgba(170,230,255,0.0) 100%);
+        opacity: 0;
+        transition: opacity 0.15s;
+      }
+      #flash.boost-flash {
+        opacity: 1;
+        background: radial-gradient(circle at center, rgba(170,230,255,0.0) 30%, rgba(170,230,255,0.45) 100%);
+      }
+      #status {
+        position: fixed; bottom: 16px; right: 16px; z-index: 10;
+        color: #fff; font-size: 12px; opacity: 0.7;
+        max-width: 50%; text-align: right;
+      }
+      #overlay {
+        position: fixed; inset: 0; z-index: 20;
+        display: flex; align-items: center; justify-content: center;
+        background: rgba(0,0,0,0.6); backdrop-filter: blur(8px);
+        color: #fff; text-align: center;
+      }
+      #overlay.hidden { display: none; }
+      #overlay .card {
+        max-width: 480px; padding: 32px;
+        background: rgba(20,20,30,0.85);
+        border-radius: 16px; border: 1px solid rgba(255,255,255,0.1);
+      }
+      #overlay h1 { font-size: 32px; margin-bottom: 12px; }
+      #overlay p { opacity: 0.85; margin-bottom: 8px; line-height: 1.5; }
+      #overlay button {
+        margin-top: 20px; padding: 12px 32px;
+        background: #4a9eff; color: #fff; border: none;
+        border-radius: 8px; font-size: 16px; cursor: pointer;
+        font-weight: 600;
+      }
+      #overlay button:hover { background: #6db0ff; }
+      #overlay button:disabled { opacity: 0.6; cursor: not-allowed; }
+    </style>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <canvas id="bird-canvas"></canvas>
+    <div id="flash"></div>
+    <div id="crosshair"></div>
+    <div id="webcam-pip">
+      <video id="webcam" autoplay playsinline muted></video>
+      <canvas id="webcam-overlay"></canvas>
+    </div>
+    <div id="hud">
+      <div class="label">Score</div>
+      <div class="score" id="score">0</div>
+      <div class="row">
+        <div><div class="label">Coins</div><span id="coins">0</span></div>
+        <div><div class="label">Distance</div><span id="distance">0</span>m</div>
+        <div><div class="label">Speed</div><span id="speed">0</span>m/s</div>
+      </div>
+    </div>
+    <div id="boost-container" class="hidden">
+      <div class="label">Flap to Boost</div>
+      <div id="boost-bar"><div id="boost-fill"></div></div>
+    </div>
+    <div id="wings-hint" class="hidden">팔을 양옆으로 펴세요!</div>
+    <div id="debug">
+      <div>fps: <span id="d-fps">—</span></div>
+      <div>bird xy: <span id="d-pxy">—</span></div>
+      <div>cam xyz: <span id="d-cam">—</span></div>
+      <div>wings: <span id="d-wings">—</span> · pose: <span id="d-pose">—</span></div>
+      <div>alive: <span id="d-alive">—</span></div>
+      <div>parent: <span id="d-parent">—</span></div>
+      <div>local: <span id="d-local">—</span></div>
+      <div>screen: <span id="d-screen">—</span></div>
+      <div>win: <span id="d-win">—</span> · cv: <span id="d-cv">—</span> · dpr: <span id="d-dpr">—</span></div>
+    </div>
+    <div id="status">팔을 양옆으로 펴서 비행 · 팔 높이 차이로 좌우 회전 · 평균 높이로 상승/하강 · 위아래로 퍼덕여 부스트 충전</div>
+    <div id="overlay">
+      <div class="card">
+        <h1>🦅 Flyman</h1>
+        <p><strong>웹캠 앞에서 양 팔을 펴면 날개</strong>가 됩니다.</p>
+        <p>왼팔을 내리면 왼쪽으로, 오른팔을 내리면 오른쪽으로 선회.</p>
+        <p>양 팔을 함께 올리면 상승, 내리면 하강.</p>
+        <p style="margin-top:8px"><strong>팔을 위아래로 퍼덕</strong>이면 부스트 게이지가 차오릅니다.</p>
+        <p style="margin-top:12px;opacity:0.6;font-size:13px">코인을 모으고 좁은 협곡과 회전 톱·움직이는 기둥을 피하세요.</p>
+        <button id="start-btn">시작하기</button>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
